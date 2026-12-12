@@ -106,6 +106,8 @@ static enum group classify(const char *n){
     if(strncmp(n,"gpuss",5)==0)return GPU;
     if(strncmp(n,"nsp",3)==0)return NPU;
     if(strncmp(n,"mem",3)==0)return MEM;
+    /* PMC8280C can report a latched threshold estimate, not a live temperature. */
+    if(strcmp(n,"pmc8280c-thermal")==0 || strcmp(n,"pmc8280c_thermal")==0 || strcmp(n,"pmc8280c")==0)return OTHER;
     if(strncmp(n,"pm",2)==0)return PMIC;
     if(strncmp(n,"vbat",4)==0)return VBAT;
     return OTHER;
