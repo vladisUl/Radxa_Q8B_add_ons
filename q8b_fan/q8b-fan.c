@@ -48,14 +48,15 @@ static const char *state_names[]={"OFF","PI","PROTECT","CAL"};
 
 struct config {
     double setpoint, off_hyst, off_confirm, sample_s, log_period, envelope_s, filter_tau;
+    double hold_margin, hold_confirm;
     double kp, ki, pwm_up_rate, pwm_down_rate, kick_s;
     int pwm_start, pwm_hold, pwm_max;
     double protection_hyst, protection_recover_s;
     double limits[GROUPS];
 };
 static const struct config defaults={
-    .setpoint=50,.off_hyst=3,.off_confirm=20,.sample_s=1,.log_period=5,
-    .envelope_s=10,.filter_tau=8,.kp=12,.ki=0.10,
+    .setpoint=50,.off_hyst=1.5,.off_confirm=15,.hold_margin=1,.hold_confirm=60,.sample_s=1,.log_period=5,
+    .envelope_s=2,.filter_tau=5,.kp=12,.ki=0.10,
     .pwm_up_rate=30,.pwm_down_rate=8,.kick_s=1.2,
     .pwm_start=160,.pwm_hold=100,.pwm_max=255,
     .protection_hyst=5,.protection_recover_s=60,
@@ -164,7 +165,8 @@ static char *trim(char *s){
     return s;
 }
 static int config_validate(const struct config *c){
-    if(c->setpoint<40 || c->setpoint>65 || c->off_hyst<0.5 || c->off_hyst>10 ||
+    if(c->hold_margin<0.1 || c->hold_margin>10 || c->hold_confirm<1 || c->hold_confirm>3600 ||
+       c->setpoint<40 || c->setpoint>65 || c->off_hyst<0.5 || c->off_hyst>10 ||
        c->off_confirm<1 || c->off_confirm>180 || c->sample_s<0.5 || c->sample_s>5 ||
        c->log_period<1 || c->log_period>3600 ||
        c->envelope_s<1 || c->envelope_s>60 || c->filter_tau<0 || c->filter_tau>180 ||
@@ -211,6 +213,8 @@ static int config_load(const char *path,struct config *out){
         SETVAL("setpoint_c",setpoint);
         else SETVAL("off_hysteresis_c",off_hyst);
         else SETVAL("off_confirm_s",off_confirm);
+        else SETVAL("hold_off_margin_c",hold_margin);
+        else SETVAL("hold_off_confirm_s",hold_confirm);
         else SETVAL("sample_s",sample_s);
         else SETVAL("log_period_s",log_period);
         else SETVAL("envelope_s",envelope_s);
@@ -370,12 +374,16 @@ static int open_csv_if_needed(void){
         for(int g=CPU;g<GROUPS;g++)fprintf(csv,",%s_max_c",group_names[g]);
         for(int i=0;i<nzones;i++)fprintf(csv,",temp_%s_c",zones[i].csv_name);
         for(int i=0;i<8;i++)fprintf(csv,",cpu%d_freq_khz",i);
-        fputc('\n',csv);if(fflush(csv))return -1;
+        fputs(",p_term,pwm_unsat,below_since_s,hold_since_s,off_reason\n",csv);if(fflush(csv))return -1;
     }
     fprintf(stderr,"CSV: %s\n",csv_path);
     return 0;
 }
-static int write_csv(const struct sample *s,enum state state,const char *phase,double envelope,double feedback,double error,double integral){
+struct stop_info {
+    double below, hold;
+    const char *reason;
+};
+static int write_csv(const struct sample *s,enum state state,const char *phase,double envelope,double feedback,double error,double integral,const struct stop_info *info){
     if(open_csv_if_needed())return -1;
     struct timespec t;clock_gettime(CLOCK_REALTIME,&t);
     long long epoch=(long long)t.tv_sec*1000+t.tv_nsec/1000000;
@@ -394,7 +402,11 @@ static int write_csv(const struct sample *s,enum state state,const char *phase,d
         if(read_long(path,&frequency))fputc(',',csv);
         else fprintf(csv,",%ld",frequency);
     }
-    fputc('\n',csv);
+    if(info){
+        if(state==ACTIVE)fprintf(csv,",%.3f,%.3f",cfg.kp*error,cfg.kp*error+integral);
+        else fputs(",,",csv);
+        fprintf(csv,",%.3f,%.3f,%s\n",info->below,info->hold,info->reason);
+    }else fputs(",,,,,calibration\n",csv);
     return fflush(csv)==0 && !ferror(csv)?0:-1;
 }
 static int all_below_recovery(const struct sample *s){
@@ -416,6 +428,12 @@ static int apply_reloaded_config(double *integral, double feedback, enum state s
     log_event("CONFIG applied: setpoint=%.1fC kp=%.3f ki=%.4f",cfg.setpoint,cfg.kp,cfg.ki);
     return 0;
 }
+static double elapsed_if(int condition,double t,double *since){
+    if(!condition){*since=-1;return 0;}
+    if(*since<0)*since=t;
+    return t-*since;
+}
+
 static int run_controller(void){
     if(log_dir_prepare() || acquire_lock() || guardian_start())return 1;
     open_event_log();
@@ -429,7 +447,7 @@ static int run_controller(void){
     enum state st=OFF,last_state=OFF;
     double history_t[MAX_HISTORY]={0},history_v[MAX_HISTORY]={0};int n_hist=0,head=0;
     double feedback=s.control_raw,integral=cfg.pwm_hold;
-    double below_since=-1,recovery_since=-1,kick_until=-1;
+    double below_since=-1,hold_since=-1,recovery_since=-1,kick_until=-1;
     while(!terminate_requested){
         double t=now_mono(),dt=t-last_tick;last_tick=t;
         if(dt<0)dt=cfg.sample_s;
@@ -446,23 +464,25 @@ static int run_controller(void){
         for(int i=0;i<n_hist;i++)if(t-history_t[i]<=cfg.envelope_s && history_v[i]>envelope)envelope=history_v[i];
         double alpha=cfg.filter_tau==0?1.:1.-exp(-fmin(dt,60.)/cfg.filter_tau);
         feedback+=alpha*(envelope-feedback);
-        if(reload_requested){reload_requested=0;apply_reloaded_config(&integral,feedback,st);}
+        if(reload_requested){reload_requested=0;
+            if(!apply_reloaded_config(&integral,feedback,st))below_since=hold_since=-1;
+        }
         double err=feedback-cfg.setpoint;
         if(st==OFF && feedback>=cfg.setpoint){
             st=ACTIVE;integral=fmax((double)cfg.pwm_hold,integral);
             kick_until=t+cfg.kick_s;below_since=-1;
         }
-        if(st==ACTIVE){
-            if(feedback<=cfg.setpoint-cfg.off_hyst){
-                if(below_since<0)below_since=t;
-                if(t-below_since>=cfg.off_confirm){st=OFF;below_since=-1;integral=cfg.pwm_hold;}
-            }else below_since=-1;
-        }
+        struct stop_info info={0,0,st==OFF?"off":"protect"};
+        if(st!=ACTIVE)below_since=hold_since=-1;
         if(st==PROTECT){
             if(fault==0 && all_below_recovery(&s)){
                 if(recovery_since<0)recovery_since=t;
                 if(t-recovery_since>=cfg.protection_recover_s){
-                    st=ACTIVE;recovery_since=-1;integral=cfg.pwm_max;
+                    st=ACTIVE;recovery_since=-1;
+                    /* Track the previous output, but never charge I above its
+                       hold value during cooling. Slew limits the drop. */
+                    integral=fmax(-cfg.pwm_max,fmin(cfg.pwm_max,commanded_pwm-cfg.kp*err));
+                    if(err<=0)integral=cfg.pwm_hold;
                     kick_until=-1;below_since=-1;
                     log_event("PROTECT cleared: returning to PI");
                 }
@@ -477,7 +497,7 @@ static int run_controller(void){
             }
             double bounded=fmax((double)cfg.pwm_hold,fmin((double)cfg.pwm_max,cfg.kp*err+integral));
             target=(int)lround(bounded);
-            if(t<kick_until)target=cfg.pwm_start;
+            if(t<kick_until){if(target<cfg.pwm_start)target=cfg.pwm_start;}
             else if(commanded_pwm>=0){
                 /* A hard safety override bypasses both rate limiters. */
                 double upper=commanded_pwm+cfg.pwm_up_rate*fmin(dt,10.);
@@ -486,22 +506,37 @@ static int run_controller(void){
                 if(target<lower)target=(int)floor(lower);
                 if(target<cfg.pwm_hold)target=cfg.pwm_hold;
             }
+            /* Compare at sub-sensor precision to tolerate filter roundoff. */
+            int cool=err<=-cfg.off_hyst+1e-9;
+            int minimum=t>=kick_until && target==cfg.pwm_hold && err<=-cfg.hold_margin+1e-9;
+            info.below=elapsed_if(cool,t,&below_since);
+            info.hold=elapsed_if(minimum,t,&hold_since);
+            info.reason=cool?"confirm_cold":minimum?"confirm_hold":
+                        t<kick_until?"kick":target>cfg.pwm_hold?"above_hold":"warm";
+            if(info.below>=cfg.off_confirm || info.hold>=cfg.hold_confirm){
+                info.reason=info.below>=cfg.off_confirm?"cold":"minimum_pwm";
+                st=OFF;target=0;below_since=hold_since=kick_until=-1;
+                integral=cfg.pwm_hold;
+            }
         }else if(st==PROTECT){target=cfg.pwm_max;}
         if(set_fan_pwm(target)){
             log_event("ERROR PWM write/readback failed; returning to ADSP");goto error;
         }
         if(st!=last_state){
-            log_event("STATE %s -> %s Traw=%.1fC feedback=%.1fC PWM=%d",
-                state_names[last_state],state_names[st],s.control_raw,feedback,target);
+            log_event("STATE %s -> %s Traw=%.1fC feedback=%.1fC PWM=%d reason=%s",
+                state_names[last_state],state_names[st],s.control_raw,feedback,target,info.reason);
             last_state=st;
         }
-        if(record_enabled && (t-last_log>=cfg.log_period || fault)){
-            if(write_csv(&s,st,"control",envelope,feedback,err,integral)){
+        if(record_enabled && (t-last_log>=cfg.log_period || fault || (st==OFF && (info.below>0 || info.hold>0)))){
+            if(write_csv(&s,st,"control",envelope,feedback,err,integral,&info)){
                 log_event("ERROR CSV write failed: returning to ADSP");goto error;
             }
             last_log=t;
         }
-        if(wait_s(cfg.sample_s))break;
+        double delay=cfg.sample_s;
+        if(st==ACTIVE && t<kick_until)
+            delay=fmin(delay,fmax(0,kick_until-now_mono()));
+        if(wait_s(delay))break;
     }
     log_event("STOP requested; restoring ADSP automatic fan control");
     if(restore_auto()){log_event("ERROR cannot restore ADSP automatic mode");goto error;}
@@ -523,7 +558,7 @@ static int calibration_stage(const char *name,int pwm,double seconds){
     while(!terminate_requested && now_mono()-begin<seconds){
         struct sample s;int fault=sample_sensors(&s);
         if(fault){log_event("CAL error thermal/sensor guard: %s",s.fault_name?s.fault_name:"unknown");return -1;}
-        if(record_enabled && write_csv(&s,CAL,name,s.control_raw,s.control_raw,0,0))return -1;
+        if(record_enabled && write_csv(&s,CAL,name,s.control_raw,s.control_raw,0,0,NULL))return -1;
         if(wait_s(1.))return -1;
     }
     return terminate_requested?-1:0;

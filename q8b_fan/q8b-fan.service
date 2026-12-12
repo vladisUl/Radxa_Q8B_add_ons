@@ -1,6 +1,5 @@
 [Unit]
 Description=Radxa Dragon Q8B software thermal PI fan controller
-After=multi-user.target
 
 [Service]
 Type=simple
