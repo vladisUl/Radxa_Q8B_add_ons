@@ -39,32 +39,32 @@ static const struct device_map devices[] = {
 static void usage(FILE *out)
 {
     fprintf(out,
-        "Использование:\n"
+        "Usage:\n"
         "  bios-manager -l\n"
-        "  bios-manager -s ПОЗИЦИЯ УСТРОЙСТВО [-n] [-y]\n"
+        "  bios-manager -s POSITION DEVICE [-n] [-y]\n"
         "\n"
-        "Параметры:\n"
-        "  -l              показать порядок загрузки\n"
-        "  -s N DEVICE     переместить первый DEVICE на позицию N\n"
-        "  -n              только показать результат, ничего не записывать\n"
-        "  -y              записать без подтверждения\n"
-        "  -h              справка\n"
+        "Options:\n"
+        "  -l              display boot order\n"
+        "  -s N DEVICE     move the first DEVICE to position N\n"
+        "  -n              preview the result without writing\n"
+        "  -y              write without confirmation\n"
+        "  -h              show help\n"
         "\n"
-        "Устройства: SD, USB, NVMe, eMMC, UFS\n"
-        "Пример: bios-manager -s 1 NVMe -n\n"
-        "\nQ8B: USB (ID 12) может восстановить замененную ранее запись UFS.\n"
-        "Записи 7 и 8 сохраняются без изменений; назначение неизвестно.\n");
+        "Devices: SD, USB, NVMe, eMMC, UFS\n"
+        "Example: bios-manager -s 1 NVMe -n\n"
+        "\nQ8B: USB (ID 12) can be restored by replacing a duplicate UFS entry.\n"
+        "Entries 7 and 8 are preserved; their purpose is unknown.\n");
 }
 
 static void die(const char *msg)
 {
-    fprintf(stderr, "Ошибка: %s\n", msg);
+    fprintf(stderr, "Error: %s\n", msg);
     exit(EXIT_FAILURE);
 }
 
 static void die_errno(const char *what)
 {
-    fprintf(stderr, "Ошибка: %s: %s\n", what, strerror(errno));
+    fprintf(stderr, "Error: %s: %s\n", what, strerror(errno));
     exit(EXIT_FAILURE);
 }
 
@@ -112,12 +112,12 @@ static char *find_variable(void)
     int rc = glob(EFI_GLOB, 0, NULL, &g);
 
     if (rc == GLOB_NOMATCH)
-        die("переменная BootDevOrder не найдена");
+        die("BootDevOrder variable not found");
     if (rc != 0)
-        die("ошибка поиска BootDevOrder");
+        die("failed to locate BootDevOrder");
     if (g.gl_pathc != 1) {
         globfree(&g);
-        die("найдено несколько переменных BootDevOrder");
+        die("multiple BootDevOrder variables found");
     }
 
     result = strdup(g.gl_pathv[0]);
@@ -133,7 +133,7 @@ static size_t read_all(const char *path, uint8_t *buf, size_t cap)
     size_t total = 0;
 
     if (fd < 0)
-        die_errno("не удалось открыть BootDevOrder");
+        die_errno("failed to open BootDevOrder");
 
     while (total < cap) {
         ssize_t n = read(fd, buf + total, cap - total);
@@ -141,7 +141,7 @@ static size_t read_all(const char *path, uint8_t *buf, size_t cap)
             if (errno == EINTR)
                 continue;
             close(fd);
-            die_errno("не удалось прочитать BootDevOrder");
+            die_errno("failed to read BootDevOrder");
         }
         if (n == 0)
             break;
@@ -261,7 +261,7 @@ static void validate_order(const uint32_t order[SLOT_COUNT])
             continue;
         }
         if (seen_zero)
-            die("в BootDevOrder найдено ненулевое значение после NONE");
+            die("nonzero value found after NONE in BootDevOrder");
         ++active;
         switch (order[i]) {
         case 6: ++count6; break;
@@ -270,14 +270,14 @@ static void validate_order(const uint32_t order[SLOT_COUNT])
         case 9: ++count9; break;
         case 11: ++count11; break;
         case 12: ++count12; break;
-        default: die("Q8B: неизвестный идентификатор; запись запрещена");
+        default: die("Q8B: unknown identifier; write prohibited");
         }
     }
     if (active != ACTIVE_COUNT || count6 != 1 || count7 != 1 ||
         count8 != 1 || count9 != 1 ||
         !((count11 == 2 && count12 == 0) ||
           (count11 == 1 && count12 == 1)))
-        die("Q8B: состав BootDevOrder отличается от двух проверяемых профилей");
+        die("Q8B: BootDevOrder does not match either supported profile");
 }
 
 static void print_order(const uint32_t order[SLOT_COUNT])
@@ -288,7 +288,7 @@ static void print_order(const uint32_t order[SLOT_COUNT])
         if (name)
             printf("%d  %s (ID %u)\n", i + 1, name, order[i]);
         else
-            printf("%d  ID %u (назначение не определено)\n", i + 1, order[i]);
+            printf("%d  ID %u (purpose unknown)\n", i + 1, order[i]);
     }
 }
 
@@ -302,44 +302,44 @@ static void make_backup(const uint8_t raw[VAR_SIZE], char *out, size_t out_size)
     int fd;
 
     if (mkdir(base, 0700) < 0 && errno != EEXIST)
-        die_errno("не удалось создать /var/lib/bios-manager");
+        die_errno("failed to create /var/lib/bios-manager");
     if (mkdir(dir, 0700) < 0 && errno != EEXIST)
-        die_errno("не удалось создать каталог резервных копий");
+        die_errno("failed to create backup directory");
 
     if (!localtime_r(&now, &tm_now))
-        die("не удалось получить текущее время");
+        die("failed to obtain current time");
     if (strftime(stamp, sizeof(stamp), "%Y%m%d-%H%M%S", &tm_now) == 0)
-        die("не удалось сформировать имя резервной копии");
+        die("failed to generate backup filename");
 
     if (snprintf(out, out_size, "%s/BootDevOrder-%s-%ld.bin",
                  dir, stamp, (long)getpid()) >= (int)out_size)
-        die("слишком длинный путь резервной копии");
+        die("backup path is too long");
 
     fd = open(out, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
     if (fd < 0)
-        die_errno("не удалось создать резервную копию");
+        die_errno("failed to create backup");
     if (write_all_fd(fd, raw, VAR_SIZE) < 0) {
         int saved_errno = errno;
         close(fd);
         unlink(out);
         errno = saved_errno;
-        die_errno("не удалось записать резервную копию");
+        die_errno("failed to write backup");
     }
     if (fsync(fd) < 0) {
         int saved_errno = errno;
         close(fd);
         unlink(out);
         errno = saved_errno;
-        die_errno("не удалось синхронизировать резервную копию");
+        die_errno("failed to sync backup");
     }
     if (close(fd) < 0)
-        die_errno("не удалось закрыть резервную копию");
+        die_errno("failed to close backup");
 }
 
 static int confirm_write(void)
 {
     char line[32];
-    printf("\nЗаписать новый порядок в UEFI? [y/N] ");
+    printf("\nWrite the new boot order to UEFI? [y/N] ");
     fflush(stdout);
     if (!fgets(line, sizeof(line), stdin))
         return 0;
@@ -359,17 +359,17 @@ static void apply_change(const char *path,
     /* Refuse writes if another actor has modified the EFI variable meanwhile. */
     verify_size = read_all(path, verify, sizeof(verify));
     if (verify_size != VAR_SIZE || memcmp(verify, original, VAR_SIZE) != 0)
-        die("BootDevOrder изменился после чтения; запись отменена");
+        die("BootDevOrder changed since reading; write canceled");
 
     if (get_file_flags(path, &flags) == 0) {
         if (flags & FS_IMMUTABLE_FL) {
             int new_flags = flags & ~FS_IMMUTABLE_FL;
             if (set_file_flags(path, new_flags) < 0)
-                die_errno("не удалось временно снять immutable с BootDevOrder");
+                die_errno("failed to temporarily clear the immutable flag on BootDevOrder");
             immutable_cleared = 1;
         }
     } else if (errno != ENOTTY && errno != EOPNOTSUPP && errno != ENOSYS) {
-        die_errno("не удалось прочитать флаги BootDevOrder");
+        die_errno("failed to read BootDevOrder flags");
     }
 
     if (write_variable_once(path, updated, VAR_SIZE) < 0) {
@@ -377,28 +377,28 @@ static void apply_change(const char *path,
         if (immutable_cleared)
             (void)set_file_flags(path, flags);
         errno = saved_errno;
-        die_errno("запись BootDevOrder не удалась");
+        die_errno("failed to write BootDevOrder");
     }
 
     verify_size = read_all(path, verify, sizeof(verify));
     if (verify_size != VAR_SIZE || memcmp(verify, updated, VAR_SIZE) != 0) {
-        fprintf(stderr, "Ошибка: проверка после записи не прошла, выполняю откат.\n");
+        fprintf(stderr, "Error: post-write verification failed; attempting rollback.\n");
         if (write_variable_once(path, original, VAR_SIZE) < 0) {
             fprintf(stderr,
-                    "КРИТИЧЕСКАЯ ОШИБКА: откат не удался: %s\n"
-                    "Резервная копия: %s\n",
+                    "CRITICAL ERROR: rollback failed: %s\n"
+                    "Backup: %s\n",
                     strerror(errno), backup_path);
         } else {
-            fprintf(stderr, "Исходное значение восстановлено.\n");
+            fprintf(stderr, "Original value restored.\n");
         }
         if (immutable_cleared && set_file_flags(path, flags) < 0)
-            fprintf(stderr, "Предупреждение: не удалось вернуть immutable: %s\n",
+            fprintf(stderr, "Warning: failed to restore the immutable flag: %s\n",
                     strerror(errno));
         exit(EXIT_FAILURE);
     }
 
     if (immutable_cleared && set_file_flags(path, flags) < 0)
-        fprintf(stderr, "Предупреждение: не удалось вернуть immutable: %s\n",
+        fprintf(stderr, "Warning: failed to restore the immutable flag: %s\n",
                 strerror(errno));
 }
 
@@ -422,23 +422,23 @@ int main(int argc, char **argv)
     for (i = 1; i < argc; ++i) {
         if (strcmp(argv[i], "-l") == 0) {
             if (mode != MODE_NONE)
-                die("укажи только одну операцию: -l или -s");
+                die("specify exactly one operation: -l or -s");
             mode = MODE_LIST;
         } else if (strcmp(argv[i], "-s") == 0) {
             char *end = NULL;
             long value;
             if (mode != MODE_NONE)
-                die("укажи только одну операцию: -l или -s");
+                die("specify exactly one operation: -l or -s");
             if (i + 2 >= argc)
-                die("после -s нужны позиция и устройство");
+                die("-s requires a position and a device");
             errno = 0;
             value = strtol(argv[++i], &end, 10);
             if (errno || !end || *end != '\0' || value < 1 || value > ACTIVE_COUNT)
-                die("позиция должна быть от 1 до 6");
+                die("position must be between 1 and 6");
             position = (int)value;
             requested_name = argv[++i];
             if (device_id(requested_name, &requested_id) < 0)
-                die("неизвестное устройство; доступны SD, USB, NVMe, eMMC, UFS");
+                die("unknown device; available devices: SD, USB, NVMe, eMMC, UFS");
             mode = MODE_SET;
         } else if (strcmp(argv[i], "-n") == 0 || strcmp(argv[i], "--dry-run") == 0) {
             dry_run = 1;
@@ -458,25 +458,25 @@ int main(int argc, char **argv)
         return EXIT_FAILURE;
     }
     if (mode == MODE_LIST && (dry_run || assume_yes))
-        die("-n и -y применимы только вместе с -s");
+        die("-n and -y are only valid with -s");
 
     path = find_variable();
     size = read_all(path, raw_read, sizeof(raw_read));
     if (size != VAR_SIZE) {
-        fprintf(stderr, "Ошибка: размер BootDevOrder равен %zu байт, ожидалось %d\n",
+        fprintf(stderr, "Error: BootDevOrder size is %zu bytes, expected %d\n",
                 size, VAR_SIZE);
         free(path);
         return EXIT_FAILURE;
     }
     memcpy(raw, raw_read, VAR_SIZE);
     if (get_le32(raw) != 0x00000007u)
-        die("Q8B: неожиданные атрибуты UEFI-переменной (ожидалось 0x00000007)");
+        die("Q8B: unexpected UEFI variable attributes (expected 0x00000007)");
 
     parse_order(raw, order);
     validate_order(order);
 
     if (mode == MODE_LIST) {
-        printf("Порядок загрузки:\n\n");
+        printf("Boot order:\n\n");
         print_order(order);
         free(path);
         return 0;
@@ -509,14 +509,14 @@ int main(int argc, char **argv)
                 }
             }
             if (ufs_count != 2 || first_ufs < 0)
-                die("USB отсутствует, но заменить дублирующий UFS нельзя");
+                die("USB is missing, but a duplicate UFS entry cannot be replaced");
             new_order[first_ufs] = 12u;
             old_index = first_ufs;
-            printf("Q8B: восстанавливаю USB (ID 12) вместо первого дублирующего UFS (ID 11).\n\n");
+            printf("Q8B: restoring USB (ID 12) in place of the first duplicate UFS (ID 11).\n\n");
         }
 
         if (old_index < 0)
-            die("устройство отсутствует в текущем BootDevOrder");
+            die("device is absent from the current BootDevOrder");
 
         if (old_index < target) {
             for (i = old_index; i < target; ++i)
@@ -529,28 +529,28 @@ int main(int argc, char **argv)
         validate_order(new_order);
     }
 
-    printf("Текущий порядок:\n\n");
+    printf("Current boot order:\n\n");
     print_order(order);
-    printf("\nНовый порядок:\n\n");
+    printf("\nNew boot order:\n\n");
     print_order(new_order);
 
     if (memcmp(order, new_order, sizeof(order)) == 0) {
-        printf("\nИзменений нет.\n");
+        printf("\nNo changes.\n");
         free(path);
         return 0;
     }
 
     if (dry_run) {
-        printf("\nРежим проверки: запись не выполнялась.\n");
+        printf("\nDry run: no data written.\n");
         free(path);
         return 0;
     }
 
     if (geteuid() != 0)
-        die("для изменения UEFI запусти bios-manager от root");
+        die("run bios-manager as root to modify UEFI");
 
     if (!assume_yes && !confirm_write()) {
-        printf("Отменено.\n");
+        printf("Canceled.\n");
         free(path);
         return 0;
     }
@@ -562,8 +562,8 @@ int main(int argc, char **argv)
         char backup_path[512];
         make_backup(raw, backup_path, sizeof(backup_path));
         apply_change(path, raw, updated, backup_path);
-        printf("\nГотово. Новый порядок записан и проверен.\n");
-        printf("Резервная копия: %s\n", backup_path);
+        printf("\nDone. New boot order written and verified.\n");
+        printf("Backup: %s\n", backup_path);
     }
 
     free(path);
