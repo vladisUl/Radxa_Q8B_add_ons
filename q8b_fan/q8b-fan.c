@@ -47,7 +47,7 @@ enum state { OFF, ACTIVE, PROTECT, CAL };
 static const char *state_names[]={"OFF","PI","PROTECT","CAL"};
 
 struct config {
-    double setpoint, off_hyst, off_confirm, sample_s, log_period, envelope_s, filter_tau;
+    double setpoint, on_confirm, off_hyst, off_confirm, sample_s, log_period, envelope_s, filter_tau;
     double hold_margin, hold_confirm;
     double kp, ki, pwm_up_rate, pwm_down_rate, kick_s;
     int pwm_start, pwm_hold, pwm_max;
@@ -55,7 +55,7 @@ struct config {
     double limits[GROUPS];
 };
 static const struct config defaults={
-    .setpoint=50,.off_hyst=1.5,.off_confirm=15,.hold_margin=1,.hold_confirm=60,.sample_s=1,.log_period=5,
+    .setpoint=50,.on_confirm=5,.off_hyst=1.5,.off_confirm=15,.hold_margin=1,.hold_confirm=60,.sample_s=1,.log_period=5,
     .envelope_s=2,.filter_tau=5,.kp=12,.ki=0.10,
     .pwm_up_rate=30,.pwm_down_rate=8,.kick_s=1.2,
     .pwm_start=160,.pwm_hold=100,.pwm_max=255,
@@ -169,6 +169,7 @@ static char *trim(char *s){
 static int config_validate(const struct config *c){
     if(c->hold_margin<0.1 || c->hold_margin>10 || c->hold_confirm<1 || c->hold_confirm>3600 ||
        c->setpoint<40 || c->setpoint>80 || c->off_hyst<0.5 || c->off_hyst>10 ||
+       c->on_confirm<0 || c->on_confirm>60 ||
        c->off_confirm<1 || c->off_confirm>180 || c->sample_s<0.5 || c->sample_s>5 ||
        c->log_period<1 || c->log_period>3600 ||
        c->envelope_s<1 || c->envelope_s>60 || c->filter_tau<0 || c->filter_tau>180 ||
@@ -213,6 +214,7 @@ static int config_load(const char *path,struct config *out){
 #define SETVAL(name,field) if(!strcmp(key,name))x.field=val
 #define SETINT(name,field) if(!strcmp(key,name)){if(val!=trunc(val)||val<INT_MIN||val>INT_MAX){fprintf(stderr,"Noninteger or out-of-range %s\n",key);goto done;} x.field=(int)val;}
         SETVAL("setpoint_c",setpoint);
+        else SETVAL("on_confirm_s",on_confirm);
         else SETVAL("off_hysteresis_c",off_hyst);
         else SETVAL("off_confirm_s",off_confirm);
         else SETVAL("hold_off_margin_c",hold_margin);
@@ -449,7 +451,7 @@ static int run_controller(void){
     enum state st=OFF,last_state=OFF;
     double history_t[MAX_HISTORY]={0},history_v[MAX_HISTORY]={0};int n_hist=0,head=0;
     double feedback=s.control_raw,integral=cfg.pwm_hold;
-    double below_since=-1,hold_since=-1,recovery_since=-1,kick_until=-1;
+    double on_since=-1,below_since=-1,hold_since=-1,recovery_since=-1,kick_until=-1;
     while(!terminate_requested){
         double t=now_mono(),dt=t-last_tick;last_tick=t;
         if(dt<0)dt=cfg.sample_s;
@@ -467,12 +469,16 @@ static int run_controller(void){
         double alpha=cfg.filter_tau==0?1.:1.-exp(-fmin(dt,60.)/cfg.filter_tau);
         feedback+=alpha*(envelope-feedback);
         if(reload_requested){reload_requested=0;
-            if(!apply_reloaded_config(&integral,feedback,st))below_since=hold_since=-1;
+            if(!apply_reloaded_config(&integral,feedback,st))on_since=below_since=hold_since=-1;
         }
         double err=feedback-cfg.setpoint;
-        if(st==OFF && feedback>=cfg.setpoint){
+        /* Require consecutive above-setpoint samples before normal startup.
+         * PROTECT is evaluated independently above and never waits here. */
+        int warm=st==OFF && feedback>=cfg.setpoint;
+        double on_elapsed=elapsed_if(warm,t,&on_since);
+        if(warm && on_elapsed>=cfg.on_confirm){
             st=ACTIVE;integral=fmax((double)cfg.pwm_hold,integral);
-            kick_until=t+cfg.kick_s;below_since=-1;
+            kick_until=t+cfg.kick_s;on_since=below_since=-1;
         }
         struct stop_info info={0,0,st==OFF?"off":"protect"};
         if(st!=ACTIVE)below_since=hold_since=-1;

@@ -25,6 +25,7 @@ Normal shutdown restores ADSP automatic control (`pwm1_enable=2`). Critical erro
 | Parameter | Default |
 |---|---:|
 | Setpoint | 50 °C |
+| Activation confirmation | 5 s |
 | Sample interval | 1 s |
 | Envelope window | 2 s |
 | Filter τ | 5 s |
@@ -33,6 +34,8 @@ Normal shutdown restores ADSP automatic control (`pwm1_enable=2`). Critical erro
 | PWM start / hold / max | 160 / 100 / 255 |
 | Startup boost | 1.2 s |
 | PWM slew rate up/down | 30 / 8 PWM units/s |
+
+The controller enters PI from OFF after `Tfeedback ≥ Tset` for `on_confirm_s` continuously (0–60 s; 0 means immediate activation). A drop below setpoint resets the timer. PROTECT bypasses this delay.
 
 The controller enters OFF when either condition holds continuously:
 
