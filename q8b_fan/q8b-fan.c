@@ -168,7 +168,7 @@ static char *trim(char *s){
 }
 static int config_validate(const struct config *c){
     if(c->hold_margin<0.1 || c->hold_margin>10 || c->hold_confirm<1 || c->hold_confirm>3600 ||
-       c->setpoint<40 || c->setpoint>65 || c->off_hyst<0.5 || c->off_hyst>10 ||
+       c->setpoint<40 || c->setpoint>80 || c->off_hyst<0.5 || c->off_hyst>10 ||
        c->off_confirm<1 || c->off_confirm>180 || c->sample_s<0.5 || c->sample_s>5 ||
        c->log_period<1 || c->log_period>3600 ||
        c->envelope_s<1 || c->envelope_s>60 || c->filter_tau<0 || c->filter_tau>180 ||
