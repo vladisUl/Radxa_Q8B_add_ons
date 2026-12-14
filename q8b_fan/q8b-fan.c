@@ -185,7 +185,7 @@ static int config_validate(const struct config *c){
         fprintf(stderr,"Configuration: invalid control parameter\n");return -1;
     }
     /* Software guard ceilings, not a claim of manufacturer throttle temperatures. */
-    static const double ceilings[GROUPS]={0,95,82,95,88,92,68};
+    static const double ceilings[GROUPS]={0,95,95,95,95,95,95};
     for(int g=CPU;g<GROUPS;g++){
         if(c->limits[g]<45 || c->limits[g]>ceilings[g]){
             fprintf(stderr,"Configuration: %s protection limit must be 45..%.0f C\n",group_names[g],ceilings[g]);return -1;
