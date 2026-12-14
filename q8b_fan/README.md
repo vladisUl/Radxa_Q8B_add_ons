@@ -40,7 +40,9 @@ The controller enters PI from OFF after `Tfeedback ≥ Tset` for `on_confirm_s` 
 The controller enters OFF when either condition holds continuously:
 
 - `Tfeedback ≤ Tset − 1.5°C` for 15 s;
-- `PWM = PWMhold` and `Tfeedback ≤ Tset − 1°C` for 60 s after startup boost.
+- `PWM = PWMhold` and `Tfeedback ≤ Tset − 1.5°C` for 60 s after startup boost.
+
+With these defaults, the second stop criterion is effectively inactive: the first criterion has the same temperature threshold and a shorter confirmation time.
 
 All parameters are configurable in [q8b-fan.conf](q8b-fan.conf).
 

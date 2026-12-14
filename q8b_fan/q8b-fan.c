@@ -55,7 +55,7 @@ struct config {
     double limits[GROUPS];
 };
 static const struct config defaults={
-    .setpoint=50,.on_confirm=5,.off_hyst=1.5,.off_confirm=15,.hold_margin=1,.hold_confirm=60,.sample_s=1,.log_period=5,
+    .setpoint=50,.on_confirm=5,.off_hyst=1.5,.off_confirm=15,.hold_margin=1.5,.hold_confirm=60,.sample_s=1,.log_period=5,
     .envelope_s=2,.filter_tau=5,.kp=12,.ki=0.10,
     .pwm_up_rate=30,.pwm_down_rate=8,.kick_s=1.2,
     .pwm_start=160,.pwm_hold=100,.pwm_max=255,
